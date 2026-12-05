@@ -29,6 +29,7 @@ it('defines filters correctly', function(): void {
         ->and($filters[0]['input'])->toBe('select')
         ->and($filters[0]['multiple'])->toBeTrue()
         ->and($filters[0]['values'])->toHaveCount(24)
+        ->and($filters[0]['values'])->toHaveKey('3:00 PM')
         ->and($filters[0]['operators'])->toHaveCount(12)
 
         ->and($filters[1]['id'])->toBe('sales')
@@ -92,4 +93,31 @@ it('gets report data with date range correctly', function(): void {
                 'orders' => 1,
             ],
         ]);
+});
+
+it('filters by the hours the report shows', function(): void {
+    Order::factory()->afterCreating(function(Order $order): void {
+        $menu = Menu::factory()->create();
+        $order->addOrderMenus([
+            (object)['id' => $menu->getKey(), 'name' => $menu->menu_name, 'qty' => 1, 'price' => 5, 'subtotal' => 5, 'comment' => '', 'options' => []],
+        ]);
+    })->createMany([
+        ['order_date' => now()->subDay(), 'order_time' => '15:30:00'],
+        ['order_date' => now()->subDay(), 'order_time' => '09:15:00'],
+    ]);
+
+    $reportBuilder = new ReportBuilder;
+    $reportBuilder->rule_class = HourlySalesReportRule::class;
+    $reportBuilder->rule_data = [
+        'condition' => 'AND',
+        'rules' => [
+            ['id' => 'hours', 'field' => 'hours', 'type' => 'string', 'operator' => 'equal', 'value' => ['3:00 PM']],
+        ],
+        'valid' => true,
+    ];
+
+    $result = $reportBuilder->getTableData(now()->subDays(3)->toDateString(), now()->addDay()->toDateString());
+
+    expect($result->count())->toBe(1)
+        ->and($result->first()['hours'])->toBe('3:00 PM');
 });

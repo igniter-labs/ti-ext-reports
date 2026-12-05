@@ -73,8 +73,6 @@ class SmartReports extends BaseDashboardWidget
 
     public function loadAssets(): void
     {
-        $this->addCss('css/smartreports.css', 'smartreports-css');
-        $this->addJs('js/smartreports.js', 'smartreports-js');
         $this->addCss('widgets/table.css', 'table-css');
         $this->addJs('widgets/table.js', 'table-js');
     }

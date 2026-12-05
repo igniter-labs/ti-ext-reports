@@ -16,6 +16,7 @@ use Igniter\User\Models\CustomerGroup;
 use IgniterLabs\Reports\Classes\BaseRule;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Override;
 
 class OrderRule extends BaseRule
@@ -166,8 +167,45 @@ class OrderRule extends BaseRule
     #[Override]
     public function defineFilterColumns(): array
     {
+        $prefix = DB::getTablePrefix();
+        $orders = $prefix.(new Order)->getTable();
+
         return [
-            'customer_name' => "CONCAT(first_name, ' ', last_name)",
+            'customer_name' => DB::raw(sprintf("CONCAT_WS(' ', %s.first_name, %s.last_name)", $orders, $orders)),
+            'customer_group' => DB::raw(sprintf(
+                '(select %1$scustomers.customer_group_id from %1$scustomers where %1$scustomers.customer_id = %2$s.customer_id)',
+                $prefix, $orders,
+            )),
+            'date_added' => DB::raw(sprintf('DATE(%s.created_at)', $orders)),
+            // Order age in days, e.g. "less than 30" is an order placed in the last 30 days
+            'order_date_relative' => DB::raw(sprintf('DATEDIFF(CURDATE(), %s.order_date)', $orders)),
+            'delivery_address' => DB::raw(sprintf(
+                "(select CONCAT_WS(', ', %1\$saddresses.address_1, %1\$saddresses.address_2, %1\$saddresses.city, %1\$saddresses.state, %1\$saddresses.postcode)"
+                .' from %1$saddresses where %1$saddresses.address_id = %2$s.address_id)',
+                $prefix, $orders,
+            )),
+            // Orders with (or without) a menu item in the selected categories
+            'categories' => function($query, string $operator, mixed $value, string $boolean): void {
+                $query->whereExists(function($subQuery) use ($operator, $value): void {
+                    $subQuery->selectRaw('1')
+                        ->from('order_menus')
+                        ->join('menu_categories', 'menu_categories.menu_id', '=', 'order_menus.menu_id')
+                        ->whereColumn('order_menus.order_id', 'orders.order_id');
+
+                    if (in_array($operator, ['in', 'not_in'], true)) {
+                        $subQuery->whereIn('menu_categories.category_id', (array)$value);
+                    }
+                }, $boolean, in_array($operator, ['not_in', 'is_empty'], true));
+            },
+            // Orders with (or without) the selected menu items
+            'menus' => function($query, string $operator, mixed $value, string $boolean): void {
+                $query->whereExists(function($subQuery) use ($value): void {
+                    $subQuery->selectRaw('1')
+                        ->from('order_menus')
+                        ->whereColumn('order_menus.order_id', 'orders.order_id')
+                        ->whereIn('order_menus.menu_id', (array)$value);
+                }, $boolean, in_array($operator, ['not_equal', 'not_in'], true));
+            },
         ];
     }
 

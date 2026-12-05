@@ -23,7 +23,8 @@ abstract class BaseRule
     abstract public function getReportQuery(Carbon $start, Carbon $end): Builder|QueryBuilder;
 
     /**
-     * SQL expressions to filter on, keyed by filter id, for filters that are not columns of the report query.
+     * Where to apply filters that are not columns of the report query, keyed by filter id:
+     * an SQL expression, or a callback applying the rule itself (see QueryBuilderParser).
      */
     public function defineFilterColumns(): array
     {

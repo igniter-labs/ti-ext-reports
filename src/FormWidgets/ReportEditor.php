@@ -30,9 +30,9 @@ class ReportEditor extends BaseFormWidget
 
     public function loadAssets(): void
     {
-        $this->addCss('css/vendor/query-builder.default.min.css', 'query-builder-css');
+        $this->addCss('css/rulebuilder.css', 'rulebuilder-css');
         $this->addCss('css/reporteditor.css', 'reporteditor-css');
-        $this->addJs('js/vendor/query-builder.standalone.min.js', 'query-builder-js');
+        $this->addJs('js/rulebuilder.js', 'rulebuilder-js');
         $this->addJs('js/reporteditor.js', 'reporteditor-js');
     }
 
@@ -41,6 +41,7 @@ class ReportEditor extends BaseFormWidget
         $this->vars['field'] = $this->formField;
         $this->vars['rules'] = $this->getLoadValue();
         $this->vars['filters'] = $this->makeFilters();
+        $this->vars['builderLang'] = trans('igniterlabs.reports::default.rule_builder');
     }
 
     protected function makeFilters(): array
