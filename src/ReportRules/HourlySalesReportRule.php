@@ -34,7 +34,8 @@ class HourlySalesReportRule extends BaseRule
                 'input' => 'select',
                 'multiple' => true,
                 'values' => collect(range(0, 23))->mapWithKeys(function($hour): array {
-                    $formattedHour = Carbon::createFromTime($hour)->format('g A');
+                    // Same format as the report query's DATE_FORMAT(order_time, '%l:00 %p'), e.g. "9:00 PM"
+                    $formattedHour = Carbon::createFromTime($hour)->format('g:00 A');
 
                     return [$formattedHour => $formattedHour];
                 })->sortDesc()->toArray(),

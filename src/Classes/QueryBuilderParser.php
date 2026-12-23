@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace IgniterLabs\Reports\Classes;
 
+use Closure;
 use Igniter\Flame\Database\Builder;
 use Igniter\Flame\Database\Query\Builder as QueryBuilder;
 use Igniter\Flame\Exception\FlashException;
@@ -51,7 +52,9 @@ class QueryBuilderParser
 
     /**
      * @param null|array $fields Fields allowed to be filtered on, null allows any field.
-     * @param array $columns SQL expressions to filter on for fields that are not table columns, keyed by field.
+     * @param array<string, string|Expression|Closure> $columns Where to apply fields that are not table columns,
+     *  keyed by field: an SQL expression, or a callback applying the rule itself,
+     *  called as fn($query, string $operator, mixed $value, string $boolean).
      */
     public function __construct(protected ?array $fields = null, protected array $columns = []) {}
 
@@ -65,7 +68,12 @@ class QueryBuilderParser
             return $query;
         }
 
-        return $this->loopThroughRules($rules, $query, $ruleData['condition'] ?? 'AND');
+        $condition = $ruleData['condition'] ?? 'AND';
+
+        // Nest the rules so an OR between them cannot escape the report query's own conditions
+        return $query->whereNested(function($nestedQuery) use ($rules, $condition): void {
+            $this->loopThroughRules($rules, $nestedQuery, $condition);
+        });
     }
 
     protected function loopThroughRules(array $rules, Builder|QueryBuilder $query, string $condition): Builder|QueryBuilder
@@ -118,6 +126,12 @@ class QueryBuilderParser
         $value = $this->getRuleValue($rule);
         $column = $this->getColumn($rule['field']);
 
+        if ($column instanceof Closure) {
+            $column($query, $rule['operator'], $value, $condition);
+
+            return $query;
+        }
+
         if ($this->operatorRequiresArray($sqlOperator)) {
             return $this->makeArrayQuery($query, $column, $sqlOperator, $value, $condition, $rule['field']);
         }
@@ -129,9 +143,15 @@ class QueryBuilderParser
         };
     }
 
-    protected function getColumn(string $field): Expression|string
+    protected function getColumn(string $field): Closure|Expression|string
     {
-        return isset($this->columns[$field]) ? DB::raw($this->columns[$field]) : $field;
+        $column = $this->columns[$field] ?? null;
+
+        return match (true) {
+            $column === null => $field,
+            is_string($column) => DB::raw($column),
+            default => $column,
+        };
     }
 
     /**
@@ -155,7 +175,14 @@ class QueryBuilderParser
         }
 
         $requireArray = $this->operatorRequiresArray($operator['sql']);
-        $value = $this->enforceArrayOrString($requireArray, $rule['value'] ?? null, $rule['field']);
+        $value = $rule['value'] ?? null;
+
+        // A single select sends one value for "in" / "not in", treat it as a list of one
+        if (in_array($operator['sql'], ['IN', 'NOT IN'], true) && is_scalar($value) && $value !== '') {
+            $value = [$value];
+        }
+
+        $value = $this->enforceArrayOrString($requireArray, $value, $rule['field']);
 
         // Turn dates into Carbon instances so they work with "between" operators etc.
         if ($rule['type'] === 'date') {

@@ -25,14 +25,15 @@ it('prepares vars correctly', function(): void {
 
     expect($this->reportEditorWidget->vars['field'])->toBeInstanceOf(FormField::class)
         ->and($this->reportEditorWidget->vars['rules'])->toBeArray()
-        ->and($this->reportEditorWidget->vars['filters'])->toBeArray();
+        ->and($this->reportEditorWidget->vars['filters'])->toBeArray()
+        ->and($this->reportEditorWidget->vars['builderLang'])->toBeArray()->toHaveKeys(['add_rule', 'operators', 'errors']);
 });
 
 it('loads assets correctly', function(): void {
-    Assets::shouldReceive('addCss')->once()->with('css/vendor/query-builder.default.min.css', 'query-builder-css');
+    Assets::shouldReceive('addCss')->once()->with('css/rulebuilder.css', 'rulebuilder-css');
     Assets::shouldReceive('addCss')->once()->with('css/reporteditor.css', 'reporteditor-css');
 
-    Assets::shouldReceive('addJs')->once()->with('js/vendor/query-builder.standalone.min.js', 'query-builder-js');
+    Assets::shouldReceive('addJs')->once()->with('js/rulebuilder.js', 'rulebuilder-js');
     Assets::shouldReceive('addJs')->once()->with('js/reporteditor.js', 'reporteditor-js');
 
     $this->reportEditorWidget->assetPath = [];

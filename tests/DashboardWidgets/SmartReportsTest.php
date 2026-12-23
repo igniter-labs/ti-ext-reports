@@ -29,10 +29,7 @@ it('prepares vars', function(): void {
 });
 
 it('loads assets correctly', function(): void {
-    Assets::shouldReceive('addJs')->once()->with('js/smartreports.js', 'smartreports-js');
     Assets::shouldReceive('addCss')->once()->with('widgets/table.css', 'table-css');
-
-    Assets::shouldReceive('addCss')->once()->with('css/smartreports.css', 'smartreports-css');
     Assets::shouldReceive('addJs')->once()->with('widgets/table.js', 'table-js');
 
     $this->smartReportWidget->assetPath = [];

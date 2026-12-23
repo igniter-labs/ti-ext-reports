@@ -9,6 +9,7 @@ use Igniter\Flame\Database\Builder;
 use Igniter\Flame\Exception\FlashException;
 use IgniterLabs\Reports\Classes\QueryBuilderParser;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 function makeQbpRule(string $field, string $operator, mixed $value = null, string $type = 'string'): array
 {
@@ -33,7 +34,10 @@ function parseQbpRules(array $rules, string $condition = 'AND', ?array $fields =
 
 function qbpWhereSql(Builder $query): string
 {
-    return str_replace('`', '', str($query->toSql())->after(' where ')->toString());
+    // Rules are always wrapped in one nested where, compare what is inside it
+    $sql = str_replace('`', '', str($query->toSql())->after(' where ')->toString());
+
+    return str_starts_with($sql, '(') && str_ends_with($sql, ')') ? substr($sql, 1, -1) : $sql;
 }
 
 it('returns query untouched when there are no rules', function(array $ruleData): void {
@@ -171,7 +175,7 @@ it('throws exception for invalid input', function(array $rules, string $conditio
         [['condition' => 'XOR', 'rules' => [makeQbpRule('email', 'equal', 'test')]]], 'AND', lang('igniterlabs.reports::default.alert_query_invalid_condition'),
     ],
     'array operator without array' => fn(): array => [
-        [makeQbpRule('order_type', 'in', 'delivery')], 'AND', sprintf(lang('igniterlabs.reports::default.alert_query_value_must_be_array'), 'order_type'),
+        [makeQbpRule('order_total', 'between', '1', 'double')], 'AND', sprintf(lang('igniterlabs.reports::default.alert_query_value_must_be_array'), 'order_total'),
     ],
     'multiple values for single value operator' => fn(): array => [
         [makeQbpRule('email', 'equal', ['a', 'b'])], 'AND', sprintf(lang('igniterlabs.reports::default.alert_query_value_must_not_be_array'), 'email'),
@@ -180,3 +184,64 @@ it('throws exception for invalid input', function(array $rules, string $conditio
         [makeQbpRule('order_total', 'between', ['1'], 'double')], 'AND', sprintf(lang('igniterlabs.reports::default.alert_query_between_requires_two_values'), 'order_total'),
     ],
 ]);
+
+it('treats a single value for in operators as a list of one', function(string $operator, string $sql): void {
+    $query = parseQbpRules([makeQbpRule('order_type', $operator, 'delivery')]);
+
+    expect(qbpWhereSql($query))->toBe('order_type '.$sql.' (?)')
+        ->and($query->getBindings())->toBe(['delivery']);
+})->with([
+    ['in', 'in'],
+    ['not_in', 'not in'],
+]);
+
+it('applies fields onto mapped columns and expressions', function(): void {
+    $query = (new QueryBuilderParser(null, [
+        'customer' => 'email',
+        'age' => DB::raw('DATEDIFF(CURDATE(), order_date)'),
+    ]))->parse([
+        'condition' => 'AND',
+        'rules' => [
+            makeQbpRule('customer', 'contains', 'test'),
+            makeQbpRule('age', 'less', '7'),
+            makeQbpRule('age', 'in', ['1', '2']),
+            makeQbpRule('age', 'is_null'),
+        ],
+    ], Order::query());
+
+    expect(qbpWhereSql($query))->toBe('email LIKE ? and DATEDIFF(CURDATE(), order_date) < ? and DATEDIFF(CURDATE(), order_date) in (?, ?) and DATEDIFF(CURDATE(), order_date) is null')
+        ->and($query->getBindings())->toBe(['%test%', '7', '1', '2']);
+});
+
+it('applies fields through mapped callbacks', function(): void {
+    $calls = [];
+    $query = (new QueryBuilderParser(null, [
+        'menus' => function($query, string $operator, mixed $value, string $boolean) use (&$calls): void {
+            $calls[] = [$operator, $value, $boolean];
+            $query->where('order_id', '>', 0, $boolean);
+        },
+    ]))->parse([
+        'condition' => 'OR',
+        'rules' => [
+            makeQbpRule('menus', 'in', '5'),
+            makeQbpRule('email', 'equal', 'a@b.c'),
+        ],
+    ], Order::query());
+
+    expect($calls)->toBe([['in', ['5'], 'or']])
+        ->and(qbpWhereSql($query))->toBe('order_id > ? or email = ?');
+});
+
+it('keeps rules inside the report query conditions', function(): void {
+    $query = (new QueryBuilderParser)->parse([
+        'condition' => 'OR',
+        'rules' => [
+            makeQbpRule('email', 'equal', 'a@b.c'),
+            makeQbpRule('order_type', 'in', ['delivery']),
+        ],
+    ], Order::query()->where('location_id', 1));
+
+    expect(str_replace('`', '', str($query->toSql())->after(' where ')->toString()))
+        ->toBe('location_id = ? and (email = ? or order_type in (?))')
+        ->and($query->getBindings())->toBe([1, 'a@b.c', 'delivery']);
+});

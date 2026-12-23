@@ -8,7 +8,9 @@ use Igniter\Cart\Models\Category;
 use Igniter\Cart\Models\Menu;
 use Igniter\Cart\Models\Order;
 use Igniter\Local\Models\Location;
+use Igniter\User\Models\Address;
 use Igniter\User\Models\Customer;
+use Igniter\User\Models\CustomerGroup;
 use Igniter\User\Models\User;
 use IgniterLabs\Reports\Models\ReportBuilder;
 use IgniterLabs\Reports\ReportRules\OrderRule;
@@ -157,4 +159,100 @@ it("limits orders and filter options to the user's locations", function(): void 
     expect($reportBuilder->getTableData(now()->subDay()->toDateString(), now()->addDay()->toDateString())->total())->toBe(1)
         ->and($filters['menus']['values'])->toContain('Assigned only')->not->toContain('Other only')
         ->and($filters['categories']['values'])->not->toContain('Other category');
+});
+
+function countOrderReport(string $field, string $operator, mixed $value = null, string $type = 'string'): int
+{
+    $reportBuilder = new ReportBuilder;
+    $reportBuilder->rule_class = OrderRule::class;
+    $reportBuilder->rule_data = [
+        'condition' => 'AND',
+        'rules' => [
+            ['id' => $field, 'field' => $field, 'type' => $type, 'input' => 'text', 'operator' => $operator, 'value' => $value],
+        ],
+        'valid' => true,
+    ];
+
+    return $reportBuilder->getTableData(now()->subDays(30)->toDateString(), now()->addDay()->toDateString())->total();
+}
+
+it('filters orders by customer name', function(): void {
+    Order::factory()->create(['first_name' => 'Jane', 'last_name' => 'Doe', 'order_date' => now()->toDateString()]);
+    Order::factory()->create(['first_name' => 'John', 'last_name' => 'Smith', 'order_date' => now()->toDateString()]);
+
+    expect(countOrderReport('customer_name', 'equal', 'Jane Doe'))->toBe(1)
+        ->and(countOrderReport('customer_name', 'contains', 'Smi'))->toBe(1)
+        ->and(countOrderReport('customer_name', 'begins_with', 'J'))->toBe(2);
+});
+
+it('filters orders by customer group', function(): void {
+    $group = CustomerGroup::factory()->create();
+    $customer = Customer::factory()->create(['customer_group_id' => $group->getKey()]);
+    Order::factory()->create(['customer_id' => $customer->getKey(), 'order_date' => now()->toDateString()]);
+    Order::factory()->create(['customer_id' => null, 'order_date' => now()->toDateString()]);
+
+    expect(countOrderReport('customer_group', 'equal', $group->getKey(), 'integer'))->toBe(1)
+        ->and(countOrderReport('customer_group', 'in', [$group->getKey()], 'integer'))->toBe(1)
+        ->and(countOrderReport('customer_group', 'is_null', null, 'integer'))->toBe(1);
+});
+
+it('filters orders by date added', function(): void {
+    Order::factory()->create(['order_date' => now()->toDateString(), 'created_at' => now()]);
+    Order::factory()->create(['order_date' => now()->toDateString(), 'created_at' => now()->subDays(5)]);
+
+    expect(countOrderReport('date_added', 'equal', now()->toDateString(), 'date'))->toBe(1)
+        ->and(countOrderReport('date_added', 'less', now()->toDateString(), 'date'))->toBe(1);
+});
+
+it('filters orders by order age in days', function(): void {
+    Order::factory()->create(['order_date' => now()->toDateString()]);
+    Order::factory()->create(['order_date' => now()->subDays(10)->toDateString()]);
+
+    expect(countOrderReport('order_date_relative', 'less', '7'))->toBe(1)
+        ->and(countOrderReport('order_date_relative', 'greater_or_equal', '7'))->toBe(1)
+        ->and(countOrderReport('order_date_relative', 'equal', '10'))->toBe(1);
+});
+
+it('filters orders by delivery address', function(): void {
+    $address = Address::factory()->create(['address_1' => '221B Baker Street', 'city' => 'London']);
+    Order::factory()->create(['address_id' => $address->getKey(), 'order_date' => now()->toDateString()]);
+    Order::factory()->create(['address_id' => null, 'order_date' => now()->toDateString()]);
+
+    expect(countOrderReport('delivery_address', 'contains', 'Baker'))->toBe(1)
+        ->and(countOrderReport('delivery_address', 'contains', 'London'))->toBe(1)
+        ->and(countOrderReport('delivery_address', 'equal', 'Nowhere'))->toBe(0);
+});
+
+it('filters orders by menu items and their categories', function(): void {
+    $category = Category::factory()->create();
+    $menu = Menu::factory()->create();
+    $menu->categories()->attach($category->getKey());
+    $otherMenu = Menu::factory()->create();
+
+    foreach ([$menu, $otherMenu] as $orderedMenu) {
+        Order::factory()->afterCreating(function(Order $order) use ($orderedMenu): void {
+            $order->addOrderMenus([
+                (object)[
+                    'id' => $orderedMenu->getKey(),
+                    'name' => $orderedMenu->menu_name,
+                    'qty' => 1,
+                    'price' => 10,
+                    'subtotal' => 10,
+                    'comment' => '',
+                    'options' => [],
+                ],
+            ]);
+        })->create(['order_date' => now()->toDateString()]);
+    }
+
+    expect(countOrderReport('categories', 'in', [(string)$category->getKey()]))->toBe(1)
+        ->and(countOrderReport('categories', 'not_in', [(string)$category->getKey()]))->toBe(1)
+        ->and(countOrderReport('categories', 'is_not_empty'))->toBe(1)
+        ->and(countOrderReport('categories', 'is_empty'))->toBe(1)
+        ->and(countOrderReport('menus', 'equal', (string)$menu->getKey()))->toBe(1)
+        ->and(countOrderReport('menus', 'not_equal', (string)$menu->getKey()))->toBe(1)
+        ->and(countOrderReport('menus', 'in', [(string)$menu->getKey(), (string)$otherMenu->getKey()]))->toBe(2)
+        // A single select sends one value for "in"
+        ->and(countOrderReport('menus', 'in', (string)$otherMenu->getKey()))->toBe(1)
+        ->and(countOrderReport('menus', 'not_in', (string)$otherMenu->getKey()))->toBe(1);
 });
